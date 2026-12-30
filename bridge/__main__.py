@@ -112,6 +112,10 @@ class TjcX11Bridge:
                 self.touch.handle(x, y, state)
             except Exception:  # noqa: BLE001
                 log.exception("touch injection failed")
+        elif kind == "overflow":
+            if self.barrier_every > 1:
+                self.barrier_every = 1
+                log.warning("serial buffer overflow (0x24): lowering barrier_every to 1")
         elif kind in ("ready", "desync"):
             log.warning("panel %s: resync", kind)
             asyncio.ensure_future(self.resync())
@@ -186,27 +190,35 @@ class TjcX11Bridge:
                             continue
                         prepared.append((idx, encoded, used_colors))
                     if prepared:
+                        aborted = False
                         async with self._lock:
                             await self.tjc.cmd("ref_stop")
                             try:
                                 for idx, encoded, used_colors in prepared:
                                     if not await self._stream_tile(idx, encoded, used_colors):
+                                        aborted = True
                                         break
                             finally:
                                 await self.tjc.cmd("ref_star")
+                        if aborted:
+                            self.fb.invalidate()
+                            await self.resync()
             elapsed = time.monotonic() - t0
             await asyncio.sleep(max(0.02, self.poll_period - elapsed))
 
     async def idle_loop(self):
         while True:
             await asyncio.sleep(1.0)
-            idle = time.monotonic() - self._last_touch
-            if self.sleep_seconds > 0 and idle >= self.sleep_seconds and self._dim_state != "sleep":
-                self._dim_state = "sleep"
-                await self.tjc.cmd("dim=0")
-            elif self.dim_seconds > 0 and idle >= self.dim_seconds and self._dim_state == "bright":
-                self._dim_state = "dim"
-                await self.tjc.cmd(f"dim={self.dim_level}")
+            try:
+                idle = time.monotonic() - self._last_touch
+                if self.sleep_seconds > 0 and idle >= self.sleep_seconds and self._dim_state != "sleep":
+                    self._dim_state = "sleep"
+                    await self.tjc.cmd("dim=0")
+                elif self.dim_seconds > 0 and idle >= self.dim_seconds and self._dim_state == "bright":
+                    self._dim_state = "dim"
+                    await self.tjc.cmd(f"dim={self.dim_level}")
+            except Exception:  # noqa: BLE001 - keep loop alive on transient errors
+                log.exception("idle_loop error")
 
     async def clock_loop(self):
         if not self.clock_obj:
@@ -215,17 +227,26 @@ class TjcX11Bridge:
             await asyncio.sleep(15.0)
             if self._lock.locked() or self._resyncing:
                 continue
-            await self.tjc.set(self.clock_obj, "txt", time.strftime("%H:%M"))
+            try:
+                await self.tjc.set(self.clock_obj, "txt", time.strftime("%H:%M"))
+            except Exception:  # noqa: BLE001 - keep loop alive on transient errors
+                log.exception("clock_loop error")
 
     async def heartbeat_loop(self):
         while True:
             await asyncio.sleep(5.0)
             if self._lock.locked() or self._resyncing:
                 continue
-            dp = await self.tjc.barrier(1.0)
-            if dp is None:
-                log.warning("panel silent on heartbeat: resync")
-                await self.resync()
+            try:
+                dp = await self.tjc.barrier(1.0)
+                if dp is None:
+                    log.warning("panel silent on heartbeat: resync")
+                    await self.resync()
+                elif dp != 0:
+                    log.warning("panel on page %s, expected 0: resync", dp)
+                    await self.resync()
+            except Exception:  # noqa: BLE001 - keep loop alive on transient errors
+                log.exception("heartbeat_loop error")
 
     async def run(self):
         await self.tjc.open()

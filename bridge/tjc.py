@@ -51,6 +51,7 @@ class TjcLink:
         self._raw_done = asyncio.Event()
         self._replies = asyncio.Queue()
         self._page_waiters = []
+        self._reopening = False
 
     # ------------------------------------------------------------------ connection
     async def open(self):
@@ -66,22 +67,29 @@ class TjcLink:
         await self.resync()
 
     async def _reopen(self):
+        if self._reopening:
+            return
+        self._reopening = True
         try:
-            self.writer.close()
-        except Exception:  # noqa: BLE001
-            pass
-        await asyncio.sleep(1)
-        self.baud = BOOT_BAUD
-        while True:
             try:
-                self.reader, self.writer = await serial_asyncio.open_serial_connection(url=self.url,
-                                                                                       baudrate=self.baud)
-                break
-            except Exception as e:  # noqa: BLE001
-                log.warning("cannot reopen %s (%s), retrying", self.url, e)
-                await asyncio.sleep(2)
-        asyncio.ensure_future(self._read_loop())
-        self.on_event("ready", None)  # let the app resync speed and redraw
+                if self.writer is not None:
+                    self.writer.close()
+            except Exception:  # noqa: BLE001
+                pass
+            await asyncio.sleep(1)
+            self.baud = BOOT_BAUD
+            while True:
+                try:
+                    self.reader, self.writer = await serial_asyncio.open_serial_connection(url=self.url,
+                                                                                           baudrate=self.baud)
+                    break
+                except Exception as e:  # noqa: BLE001 - serial.SerialException and OSError variants
+                    log.warning("cannot reopen %s (%s), retrying", self.url, e)
+                    await asyncio.sleep(2)
+            asyncio.ensure_future(self._read_loop())
+            self.on_event("ready", None)  # let the app resync speed and redraw
+        finally:
+            self._reopening = False
 
     async def _flush_panel(self):
         """Terminate whatever half command the panel may hold (e.g. bytes sent at a wrong baud)."""
@@ -162,8 +170,16 @@ class TjcLink:
 
     async def _write(self, data):
         async with self._wlock:
-            self.writer.write(data)
-            await self.writer.drain()
+            if self.writer is None:
+                return
+            try:
+                self.writer.write(data)
+                await self.writer.drain()
+            except Exception as e:  # noqa: BLE001 - serial disconnect / OSError mid-write
+                log.error("UART write error: %s", e)
+                if not self._reopening:
+                    asyncio.ensure_future(self._reopen())
+                return
             await asyncio.sleep(max(len(data) * 10 / self.baud, self.MIN_CMD_GAP))
 
     async def cmd(self, s):
@@ -312,4 +328,6 @@ class TjcLink:
             self.on_event("sleep" if t == 0x86 else "wake", None)
         elif t in RETURN_CODES:
             log.error("panel error 0x%02x %s; recent: %s", t, RETURN_CODES[t], self.recent[-3:])
+            if t == 0x24:
+                self.on_event("overflow", None)
             self._note_error()
