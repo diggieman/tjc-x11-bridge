@@ -1,0 +1,8 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.xwd
+*.tmp
+*.log
+.DS_Store

@@ -1,0 +1,32 @@
+# Serial link to the TJC4827X243_011C display
+uart: /dev/ttyS1
+baud: 115200
+fast_baud: 921600
+
+# X11 virtual framebuffer source (480x240 active area on 480x272 panel)
+display: ":99"
+fb_file: /dev/shm/xvfb/Xvfb_screen0
+width: 480
+height: 240
+rotate: 0           # 0, 90, 180, or 270 degrees for touch mapping
+
+# Square ColPic tile grid on page0 (cp0 .. cp7, 120x120 each, row-major)
+cols: 4
+rows: 2
+tile_prefix: cp
+buffsize: 12000     # Must match each ColPic widget's buffsize in USART HMI
+colors: 64          # Initial palette size (auto-drops to 32/16/8 if tile is too big)
+
+# Timing & backlight
+poll_hz: 6
+dim_seconds: 120
+sleep_seconds: 300
+dim_level: 15
+bright_level: 80
+
+# Native bottom bar in the 480x32 strip below the 4x2 ColPic tiles (y=240..271)
+bottom_bar:
+  touch_max_y: 240    # Ignore X11 touch injection for y >= 240 (keeps slider local)
+  clock_obj: t_clock  # Updated once per minute ("" to disable)
+  info_obj: t_info        # Optional status/IP text widget, e.g. t_info
+  slider_obj: h_dim   # Optional brightness slider synced on init/wake ("" to disable)

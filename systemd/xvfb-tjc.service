@@ -1,0 +1,13 @@
+[Unit]
+Description=Virtual X11 framebuffer for TJC display bridge
+Before=tjc-x11-bridge.service
+
+[Service]
+Type=simple
+ExecStartPre=/bin/mkdir -p /dev/shm/xvfb
+ExecStart=/usr/bin/Xvfb :99 -screen 0 480x240x24 -fbdir /dev/shm/xvfb -nolisten tcp
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

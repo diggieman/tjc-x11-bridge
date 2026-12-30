@@ -1,0 +1,17 @@
+[Unit]
+Description=X11 to TJC4827X243 UART framebuffer bridge
+After=xvfb-tjc.service
+Requires=xvfb-tjc.service
+Conflicts=display.service n4ui.service
+
+[Service]
+Type=simple
+User=mks
+WorkingDirectory=/home/mks/tjc-x11-bridge
+Nice=10
+ExecStart=/home/mks/tjc-x11-bridge/venv/bin/python -m bridge --config config.yaml
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

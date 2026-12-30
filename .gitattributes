@@ -1,0 +1,5 @@
+*.tft binary
+*.HMI binary
+*.hmi binary
+*.zi binary
+*.sh text eol=lf
