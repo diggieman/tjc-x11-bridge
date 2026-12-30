@@ -1,7 +1,7 @@
 # Serial link to the TJC4827X243_011C display
 uart: /dev/ttyS1
 baud: 115200
-fast_baud: 921600
+fast_baud: 921600   # Try 1500000 if supported by your board (auto-reverts on failure)
 
 # X11 virtual framebuffer source (480x240 active area on 480x272 panel)
 display: ":99"
@@ -15,7 +15,8 @@ cols: 4
 rows: 2
 tile_prefix: cp
 buffsize: 12000     # Must match each ColPic widget's buffsize in USART HMI
-colors: 64          # Initial palette size (auto-drops to 32/16/8 if tile is too big)
+colors: 32          # Initial palette size (auto-drops to 16/8 if tile is too big)
+barrier_every: 2    # Wait for sendme every N chunks (set 1 if 0x24 overflow appears)
 
 # Timing & backlight
 poll_hz: 6

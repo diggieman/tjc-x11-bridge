@@ -6,9 +6,15 @@ Original implementation written for this project from the format description:
   RLE: 0xE0|seg selects the palette segment; (n<<5)|idx for runs of 1..6; idx, n for runs up to 255
   transport: groups of 3 bytes -> 4 chars, chr(48 + 6-bit value), with '\\' replaced by '~'
 """
+import base64
+from itertools import groupby
+
 from PIL import Image, ImageColor
 
 MAGIC = 98419516
+_B64_ALPHABET = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+_COLPIC_ALPHABET = bytes(126 if 48 + v == 92 else 48 + v for v in range(64))
+_COLPIC_TRANS = bytes.maketrans(_B64_ALPHABET, _COLPIC_ALPHABET)
 
 
 def _rgb565(r, g, b):
@@ -25,28 +31,29 @@ def encode(img, width, height, background="#1E262C", colors=256):
     q = flat.quantize(colors=colors, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
     w, h = q.size
     raw_pal = q.getpalette()[:3 * colors]
-    indices = list(q.getdata())
-    used = sorted(set(indices))
+    idx_bytes = q.tobytes()
+    used = sorted(set(idx_bytes))
     remap = {old: new for new, old in enumerate(used)}
     palette = [_rgb565(*raw_pal[3 * i:3 * i + 3]) for i in used]
 
     rle = bytearray()
     seg = 0
-    i, n = 0, len(indices)
-    while i < n:
-        idx = remap[indices[i]]
-        run = 1
-        while i + run < n and run < 255 and indices[i + run] == indices[i]:
-            run += 1
+    for val, grp in groupby(idx_bytes):
+        idx = remap[val]
         s, t = idx >> 5, idx & 0x1F
         if s != seg:
             rle.append(0xE0 | s)
             seg = s
+        run = len(bytes(grp))
+        while run > 255:
+            rle.append(t)
+            rle.append(255)
+            run -= 255
         if run <= 6:
             rle.append((run << 5) | t)
         else:
-            rle += bytes([t, run])
-        i += run
+            rle.append(t)
+            rle.append(run)
 
     pal_bytes = b"".join(c.to_bytes(2, "little") for c in palette)
     header = bytearray(32)
@@ -57,15 +64,11 @@ def encode(img, width, height, background="#1E262C", colors=256):
     header[16:20] = len(pal_bytes).to_bytes(4, "little")
     header[20:24] = len(rle).to_bytes(4, "little")
     data = bytes(header) + pal_bytes + bytes(rle)
-    data += b"\0" * ((3 - len(data) % 3) % 3)
+    pad = (3 - len(data) % 3) % 3
+    if pad:
+        data += b"\0" * pad
 
-    out = []
-    for k in range(0, len(data), 3):
-        a, b, c = data[k], data[k + 1], data[k + 2]
-        for v in (a >> 2, ((a & 3) << 4) | (b >> 4), ((b & 15) << 2) | (c >> 6), c & 63):
-            ch = 48 + v
-            out.append("~" if ch == 92 else chr(ch))
-    return "".join(out)
+    return base64.b64encode(data).translate(_COLPIC_TRANS).decode("ascii")
 
 
 def parse_thumbnail(img, width, height, background="#1E262C"):

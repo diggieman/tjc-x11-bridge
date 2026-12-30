@@ -48,7 +48,8 @@ class TjcX11Bridge:
         self.prefix = cfg.get("tile_prefix", "cp")
         self.buffsize = int(cfg.get("buffsize", 16000))
         self.max_chars = int(self.buffsize * 0.9)
-        self.colors = int(cfg.get("colors", 64))
+        self.colors = int(cfg.get("colors", 32))
+        self.barrier_every = max(1, int(cfg.get("barrier_every", 2)))
         self.poll_period = 1.0 / max(0.5, float(cfg.get("poll_hz", 6)))
         self.dim_seconds = float(cfg.get("dim_seconds", 120))
         self.sleep_seconds = float(cfg.get("sleep_seconds", 300))
@@ -144,11 +145,14 @@ class TjcX11Bridge:
         obj = f"{self.prefix}{idx}"
         log.debug("tile %s: %d chars (%d colors)", obj, len(encoded), used_colors)
         await self.tjc.cmd(f"{obj}.close()")
-        for i in range(0, len(encoded), CHUNK):
+        total = len(encoded)
+        for chunk_idx, i in enumerate(range(0, total, CHUNK), start=1):
             await self.tjc.cmd(f'{obj}.write("{encoded[i:i + CHUNK]}")')
-            if await self.tjc.barrier(2.0) is None:
-                log.warning("tile %s: panel not answering, aborting frame", obj)
-                return False
+            is_last = (i + CHUNK) >= total
+            if is_last or (chunk_idx % self.barrier_every == 0):
+                if await self.tjc.barrier(2.0) is None:
+                    log.warning("tile %s: panel not answering, aborting frame", obj)
+                    return False
         return True
 
     async def poll_loop(self):
